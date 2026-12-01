@@ -1,0 +1,21 @@
+# Dependencies & local runtimes
+node_modules/
+.venv/
+
+# Secrets & local configs
+.env
+.env.*
+auto-reply.config.json
+xhs-reply.config.json
+
+# Browser profiles, login state, comment dumps & logs
+browser_data/
+comments-output/
+*.log
+
+# Runtime state & locks (keep the 4 core scheduler scripts tracked)
+.runtime/*
+!.runtime/reply-all-videos-20261030.cjs
+!.runtime/reply-latest-four-20261025.cjs
+!.runtime/reusable-batch-process.cjs
+!.runtime/Run-LatestFourCatchup-20261025.ps1

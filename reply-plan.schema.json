@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "replies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "video_id": {"type": "string"},
+          "comment_id": {"type": "string"},
+          "action": {"type": "string", "enum": ["reply", "skip"]},
+          "text": {"type": "string"},
+          "reason": {"type": "string"}
+        },
+        "required": ["video_id", "comment_id", "action", "text", "reason"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["replies"],
+  "additionalProperties": false
+}

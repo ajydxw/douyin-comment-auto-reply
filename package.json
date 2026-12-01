@@ -1,0 +1,19 @@
+{
+  "name": "douyin-comment-auto-reply",
+  "version": "1.0.0",
+  "description": "基于 Playwright 与抖音创作者中心原生接口的评论区自动回复机器人（支持 Codex / Antigravity CLI Gemini 4 Hydrogen）",
+  "main": "auto-reply.cjs",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "preview": "node auto-reply.cjs",
+    "send": "node auto-reply.cjs --send",
+    "login": "node auto-reply.cjs --headful",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

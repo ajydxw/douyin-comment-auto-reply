@@ -1,0 +1,30 @@
+{
+  "enabled": true,
+  "owner": {
+    "uid": "YOUR_DOUYIN_UID",
+    "sec_uid": "YOUR_DOUYIN_SEC_UID",
+    "name": "你的抖音昵称"
+  },
+  "video_scope": "all",
+  "latest_video_count": 4,
+  "max_comments_per_video": 20,
+  "max_replies_per_run": 6,
+  "interval_minutes": 10,
+  "reply_interval_seconds": 12,
+  "full_check_every_hours": 1,
+  "model": "gemini-4-hydrogen",
+  "complex_model": "gemini-4-hydrogen",
+  "reasoning_effort": "medium",
+  "image_replies": {
+    "enabled": true,
+    "max_images_per_batch": 1,
+    "max_images_per_hour": 3
+  },
+  "video_notes": {
+    "EXAMPLE_VIDEO_ID": "可选：针对单个作品补充事实说明（如软件名、拍摄地点等），避免模型编造。"
+  },
+  "edge_path": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "headless_chromium_path": "",
+  "codex_path": "",
+  "agy_path": ""
+}

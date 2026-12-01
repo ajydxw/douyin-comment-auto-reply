@@ -1,0 +1,18 @@
+{
+  "enabled": false,
+  "platform": "xiaohongshu",
+  "interval_minutes": 10,
+  "secondary_interval_minutes": 10,
+  "latest_video_count": 4,
+  "owner": {"uid": "000000000000000000000000", "name": "扫码后核对本人账号"},
+  "model": "gpt-6-luna",
+  "reasoning_effort": "low",
+  "complex_model": "gpt-6.1-sol",
+  "complex_reasoning_effort": "medium",
+  "codex_path": "",
+  "edge_path": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "max_comments_per_video": 100,
+  "max_replies_per_run": 8,
+  "reply_interval_seconds": 15,
+  "excluded_video_ids": []
+}
