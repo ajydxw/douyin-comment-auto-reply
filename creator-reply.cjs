@@ -104,7 +104,7 @@ async function openWorkPicker(page, requirePane = true) {
   return pane;
 }
 
-async function paginateCreatorWorks(session, captureJson, initialData) {
+async function paginateCreatorWorks(session, captureJson, initialData, stopWhen = null) {
   let data = initialData;
   if (!Array.isArray(data?.item_info_list)) throw new Error('创作者中心未返回有效的本人作品列表。');
   if (!session.config.all_published_videos) return data.item_info_list;
@@ -152,7 +152,15 @@ async function paginateCreatorWorks(session, captureJson, initialData) {
       } else {
         for (const id of works.keys()) drawerIds.add(id);
       }
-      while(Number(data.has_more)>0){
+      let matched = false;
+      if (stopWhen) {
+        if (await stopWhen()) matched = true;
+        else if (isModern) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+          if (await stopWhen()) matched = true;
+        }
+      }
+      while(!matched && Number(data.has_more)>0){
         const cursor=String(data.cursor);if(!/^\d+$/u.test(cursor)||seen.has(cursor))throw new Error('作品翻页游标无效。');seen.add(cursor);
         let next = prefetched.get(cursor);
         if (next) {
@@ -176,6 +184,10 @@ async function paginateCreatorWorks(session, captureJson, initialData) {
         if(!Array.isArray(next.item_info_list)||Number(next.has_more)>0&&String(next.cursor)===cursor)throw new Error('作品翻页未推进。');
         const previous=drawerIds.size;collect(next.item_info_list,true);if(Number(next.has_more)>0&&drawerIds.size===previous)throw new Error('作品翻页没有新作品。');
         data=next;
+        if (stopWhen) {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          if (await stopWhen()) matched = true;
+        }
       }
     } finally {
       session.context.off('response', onResponse);
@@ -223,7 +235,7 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
       for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
         const text = (node.innerText || '').replace(/\s+/gu, ' ').trim();
         if (text.includes(args.date) && text.length < args.title.length + 200) {
-          if (!args.sidebar || node.closest('[role="dialog"], [class*="drawer"], [class*="Drawer"]')) cards.add(node);
+          if (!args.sidebar || node.closest('[role="dialog"], [class*="drawer"], [class*="Drawer"], [class*="sidesheet"]')) cards.add(node);
           break;
         }
       }
@@ -232,12 +244,12 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     return cards.size;
   }, {title, date, sidebar});
   if (await markWork(false) !== 1) {
-    await openWorkPicker(page, false);
-    // Recent works are already in the picker; paginate in place when possible to avoid reloading the page.
-    if (session.config.all_published_videos && await markWork(true) !== 1) {
-      if (session._firstWorksPage) await paginateCreatorWorks(session, captureJson, session._firstWorksPage);
+    // Open work picker inside paginateCreatorWorks so its initial refresh request is captured before pagination.
+    if (session.config.all_published_videos) {
+      if (session._firstWorksPage) await paginateCreatorWorks(session, captureJson, session._firstWorksPage, async () => await markWork(true) === 1);
       else await readCreatorWorks(session, captureJson);
     }
+    await openWorkPicker(page, false);
     await page.getByText(title, {exact: true}).last().waitFor({state: 'visible', timeout: 15000});
     if (await markWork(true) !== 1) throw new Error('无法按完整标题和发布时间唯一确认创作者作品。');
     data = await captureJson(context, matchesComments,

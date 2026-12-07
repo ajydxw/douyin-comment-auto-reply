@@ -292,7 +292,7 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
     '--disable', 'shell_tool', '--disable', 'apps', '--disable', 'plugins',
     '--disable', 'multi_agent', '--disable', 'browser_use', '--disable', 'computer_use',
     '-m', config.model, '-c', `model_reasoning_effort=${JSON.stringify(config.reasoning_effort || 'low')}`,
-    '-c', 'service_tier="default"', '-c', 'web_search="disabled"', '--color', 'never',
+    '-c', 'service_tier="default"', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '--color', 'never',
     '-c', 'model_provider="douyin_https"',
     '-c', 'model_providers.douyin_https={name="ChatGPT HTTPS",wire_api="responses",requires_openai_auth=true,supports_websockets=false,base_url="https://chatgpt.com/backend-api/codex",stream_idle_timeout_ms=45000,stream_max_retries=2,request_max_retries=2}',
     ...(thumbnail ? ['--image', thumbnail.file] : []),
