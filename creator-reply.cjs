@@ -144,7 +144,8 @@ async function paginateCreatorWorks(session, captureJson, initialData) {
     session.context.on('response', onResponse);
     try {
       pane = await openWorkPicker(session.page, true);
-      if (!pickerData) await Promise.race([pickerReady, new Promise(resolve => setTimeout(resolve, 1500))]);
+      const isModern = await pane.evaluate(el => el.classList.contains('douyin-creator-interactive-sidesheet-body')).catch(() => false);
+      if (!pickerData) await Promise.race([pickerReady, new Promise(resolve => setTimeout(resolve, isModern ? 6000 : 300))]);
       if (pickerData) {
         data = pickerData;
         collect(data.item_info_list, true);
