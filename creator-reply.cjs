@@ -108,24 +108,77 @@ async function paginateCreatorWorks(session, captureJson, initialData) {
   let data = initialData;
   if (!Array.isArray(data?.item_info_list)) throw new Error('创作者中心未返回有效的本人作品列表。');
   if (!session.config.all_published_videos) return data.item_info_list;
-  const works=new Map(),seen=new Set(),total=Number(data.total_count??data.total);
-  const collect=items=>{for(const item of items){if(String(item.anchor_user_id)!==String(session.config.owner.uid)||!/^\d+$/u.test(String(item.item_id_plain)))throw new Error('作品翻页归属无效。');works.set(String(item.item_id_plain),item);}};
-  collect(data.item_info_list);
-  const pane = Number(data.has_more) > 0 ? await openWorkPicker(session.page, true) : session.page.locator(SIDESHEET_BODY).first();
-  while(Number(data.has_more)>0){
-    const cursor=String(data.cursor);if(!/^\d+$/u.test(cursor)||seen.has(cursor))throw new Error('作品翻页游标无效。');seen.add(cursor);
-    const metrics=await pane.evaluate(el=>({height:el.scrollHeight,items:el.querySelectorAll('img, [class*="item"]').length}));
-    const next=await captureJson(session.context,r=>matchesPath('/aweme/v1/creator/item/list/')(r)&&new URL(r.url()).searchParams.get('cursor')===cursor,
-      ()=>pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll',{bubbles:true}));}));
-    if(!Array.isArray(next.item_info_list)||Number(next.has_more)>0&&String(next.cursor)===cursor)throw new Error('作品翻页未推进。');
-    const previous=works.size;collect(next.item_info_list);if(Number(next.has_more)>0&&works.size===previous)throw new Error('作品翻页没有新作品。');
-    if(Number(next.has_more)>0){
-      await session.page.waitForFunction(({selector,height,items})=>{
-        const el=document.querySelector(selector);
-        return Boolean(el && (el.scrollHeight>height || el.querySelectorAll('img, [class*="item"]').length>items));
-      },{selector:SIDESHEET_BODY,...metrics},{timeout:4500}).catch(()=>{});
+  const works=new Map(),drawerIds=new Set(),seen=new Set(),total=Number(data.total_count??data.total);
+  const collect=(items,trackDrawer=true)=>{for(const item of items){if(String(item.anchor_user_id)!==String(session.config.owner.uid)||!/^\d+$/u.test(String(item.item_id_plain)))throw new Error('作品翻页归属无效。');const id=String(item.item_id_plain);works.set(id,item);if(trackDrawer)drawerIds.add(id);}};
+  collect(data.item_info_list,false);
+  let pane;
+  const prefetched = new Map();
+  let pickerData = null, resolvePicker;
+  const pickerReady = new Promise(resolve => { resolvePicker = resolve; });
+  const onResponse = async response => {
+    if (!matchesPath('/aweme/v1/creator/item/list/')(response)) return;
+    const c = new URL(response.url()).searchParams.get('cursor') || '';
+    const body = await response.json().catch(() => null);
+    if (!Array.isArray(body?.item_info_list)) return;
+    if (!c || c === '0') { pickerData = body; resolvePicker(body); }
+    else prefetched.set(c, body);
+  };
+  const scrollOnce = async targetPane => {
+    if (!await targetPane.isVisible().catch(() => false)) targetPane = await openWorkPicker(session.page, true);
+    await targetPane.evaluate(el => {
+      let hit = false;
+      for (const node of el.querySelectorAll('*')) {
+        if (node.scrollHeight > node.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(node).overflowY)) {
+          node.scrollTop = node.scrollHeight;
+          hit = true;
+        }
+      }
+      if (!hit) {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll', {bubbles: false}));
+      }
+    }).catch(() => {});
+    return targetPane;
+  };
+  if (Number(data.has_more) > 0) {
+    session.context.on('response', onResponse);
+    try {
+      pane = await openWorkPicker(session.page, true);
+      if (!pickerData) await Promise.race([pickerReady, new Promise(resolve => setTimeout(resolve, 1500))]);
+      if (pickerData) {
+        data = pickerData;
+        collect(data.item_info_list, true);
+      } else {
+        for (const id of works.keys()) drawerIds.add(id);
+      }
+      while(Number(data.has_more)>0){
+        const cursor=String(data.cursor);if(!/^\d+$/u.test(cursor)||seen.has(cursor))throw new Error('作品翻页游标无效。');seen.add(cursor);
+        let next = prefetched.get(cursor);
+        if (next) {
+          prefetched.delete(cursor);
+        } else {
+          let stopped = false;
+          const nudge = async () => {
+            while (!stopped) {
+              pane = await scrollOnce(pane);
+              await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+          };
+          try {
+            next = await captureJson(session.context,
+              r => matchesPath('/aweme/v1/creator/item/list/')(r) && new URL(r.url()).searchParams.get('cursor') === cursor,
+              () => { nudge().catch(() => {}); return Promise.resolve(); });
+          } finally {
+            stopped = true;
+          }
+        }
+        if(!Array.isArray(next.item_info_list)||Number(next.has_more)>0&&String(next.cursor)===cursor)throw new Error('作品翻页未推进。');
+        const previous=drawerIds.size;collect(next.item_info_list,true);if(Number(next.has_more)>0&&drawerIds.size===previous)throw new Error('作品翻页没有新作品。');
+        data=next;
+      }
+    } finally {
+      session.context.off('response', onResponse);
     }
-    data=next;
   }
   // A filtered/unavailable work can remain in total_count; keep its absence explicit without blocking verified works.
   session.workListCoverage={reported_total:Number.isFinite(total)?total:null,returned:works.size,
