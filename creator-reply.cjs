@@ -129,7 +129,15 @@ async function paginateCreatorWorks(session, captureJson, initialData, stopWhen 
       let hit = false;
       for (const node of el.querySelectorAll('*')) {
         if (node.scrollHeight > node.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(node).overflowY)) {
-          node.scrollTop = node.scrollHeight;
+          const maxTop = node.scrollHeight - node.clientHeight;
+          if (node.scrollTop >= maxTop - 5 && maxTop > 40) {
+            node.scrollTop = Math.max(0, maxTop - 180);
+            node.dispatchEvent(new Event('scroll', {bubbles: false}));
+          }
+          requestAnimationFrame(() => {
+            node.scrollTop = node.scrollHeight;
+            node.dispatchEvent(new Event('scroll', {bubbles: false}));
+          });
           hit = true;
         }
       }
@@ -233,7 +241,7 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     for (const el of elements) {
       if (!el.getClientRects().length) continue;
       for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
-        const text = (node.innerText || '').replace(/\s+/gu, ' ').trim();
+        const text = (node.innerText || '').replace(/\s+/gu, ' ').replace(/发布于 /gu, '发布于').trim();
         if (text.includes(args.date) && text.length < args.title.length + 200) {
           if (!args.sidebar || node.closest('[role="dialog"], [class*="drawer"], [class*="Drawer"], [class*="sidesheet"]')) cards.add(node);
           break;
@@ -271,14 +279,24 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
   for (let pageIndex = 0; modern && !loaded.some(matchesSource) && Number(data.has_more) > 0; pageIndex++) {
     const cursor = Number(data.cursor);
     if ((!session.config.all_published_videos && pageIndex >= 100) || !Number.isSafeInteger(cursor) || cursor <= 0) throw new Error('创作者评论翻页游标无效，未发送。');
-    const next = await captureJson(context, response => {
-      if (!matchesComments(response)) return false;
-      const url = new URL(response.url());
-      return url.searchParams.get('aweme_id') === item.video_id && Number(url.searchParams.get('cursor')) === cursor;
-    }, async () => {
-      await page.locator('div.container-sXKyMs').last().scrollIntoViewIfNeeded();
-      await page.mouse.wheel(0, 1400);
-    });
+    let commentScrollStopped = false;
+    const nudgeComments = async () => {
+      while (!commentScrollStopped) {
+        await page.locator('div.container-sXKyMs').last().scrollIntoViewIfNeeded().catch(() => {});
+        await page.mouse.wheel(0, 1400).catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    };
+    let next;
+    try {
+      next = await captureJson(context, response => {
+        if (!matchesComments(response)) return false;
+        const url = new URL(response.url());
+        return url.searchParams.get('aweme_id') === item.video_id && Number(url.searchParams.get('cursor')) === cursor;
+      }, () => { nudgeComments().catch(() => {}); return Promise.resolve(); });
+    } finally {
+      commentScrollStopped = true;
+    }
     if ((!Array.isArray(next.comments) && !(next.comments === null && Number(next.has_more) === 0))
       || Number(next.has_more) > 0 && Number(next.cursor) <= cursor) throw new Error('创作者评论翻页没有推进，未发送。');
     loaded.push(...(next.comments || []));
