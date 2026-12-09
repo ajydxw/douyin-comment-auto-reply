@@ -88,7 +88,7 @@ async function openWorkPicker(page, requirePane = true) {
   const pane = page.locator(SIDESHEET_BODY).first();
   if (await pane.isVisible()) return pane;
   const picker = page.getByRole('button', {name: '选择作品', exact: true});
-  const clickPicker = () => picker.click({timeout: 8000}).catch(error => {
+  const clickPicker = () => picker.click({timeout: 25000}).catch(error => {
     // If the sidesheet overlay already covers the button, do not fail the click; wait for the pane instead.
     if (/intercepts pointer events/u.test(error.message)) return;
     throw error;
