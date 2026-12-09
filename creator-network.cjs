@@ -1,7 +1,7 @@
 const http = require('node:http');
 const net = require('node:net');
 
-const douyinHosts = /(?:^|\.)(?:douyin\.com|douyinstatic\.com|douyinpic\.com|douyincdn\.com|bytegoofy\.com|byted-static\.com|bytetos\.com|ibytedapm\.com|bytednsdoc\.com|bytedance\.com|yhgfb-cn-static\.com|zijieapi\.com|snssdk\.com|bytetcc\.com|bytescm\.com|byteimg\.com)$/u;
+const douyinHosts = /(?:^|\.)(?:douyin\.com|douyinstatic\.com|douyinpic\.com|douyincdn\.com|amemv\.com|bytegoofy\.com|byted-static\.com|bytetos\.com|ibytedapm\.com|bytednsdoc\.com|bytedance\.com|yhgfb-cn-static\.com|zijieapi\.com|snssdk\.com|bytetcc\.com|bytescm\.com|byteimg\.com)$/u;
 const nonPublic = new net.BlockList();
 for (const [prefix, length] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],

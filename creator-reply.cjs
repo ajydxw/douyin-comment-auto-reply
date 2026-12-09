@@ -23,14 +23,18 @@ const matchesComments = response => response.request().method() === 'GET'
 async function readCreatorPageOnce(session, captureJson, pathname) {
   const {page, context} = session;
   session._firstWorksPage = null;
+  session._worksPages = new Map();
   let worksListener;
-  if (pathname === COMMENT_LIST) {
-    // Passively capture the initial works page loaded alongside comments so selecting older works avoids a full reload.
+  if (pathname === COMMENT_LIST || pathname === '/aweme/v1/creator/item/list/') {
+    // Passively capture all works pages loaded during navigation (including auto-prefetched second pages).
     worksListener = response => {
       if (response.request().method() !== 'GET' || !matchesPath('/aweme/v1/creator/item/list/')(response)) return;
-      if (new URL(response.url()).searchParams.get('cursor')) return;
+      const reqCursor = new URL(response.url()).searchParams.get('cursor') || '';
       response.json().then(body => {
-        if (body?.status_code === 0 && Array.isArray(body.item_info_list)) session._firstWorksPage = body;
+        if (body?.status_code === 0 && Array.isArray(body.item_info_list)) {
+          session._worksPages.set(reqCursor, body);
+          if (!reqCursor || reqCursor === '0') session._firstWorksPage = body;
+        }
       }).catch(() => {});
     };
     context.on('response', worksListener);
@@ -113,6 +117,11 @@ async function paginateCreatorWorks(session, captureJson, initialData, stopWhen 
   collect(data.item_info_list,false);
   let pane;
   const prefetched = new Map();
+  if (session._worksPages instanceof Map) {
+    for (const [reqCursor, body] of session._worksPages.entries()) {
+      if (reqCursor && reqCursor !== '0' && Array.isArray(body?.item_info_list)) prefetched.set(reqCursor, body);
+    }
+  }
   let pickerData = null, resolvePicker;
   const pickerReady = new Promise(resolve => { resolvePicker = resolve; });
   const onResponse = async response => {
@@ -153,7 +162,8 @@ async function paginateCreatorWorks(session, captureJson, initialData, stopWhen 
     try {
       pane = await openWorkPicker(session.page, true);
       const isModern = await pane.evaluate(el => el.classList.contains('douyin-creator-interactive-sidesheet-body')).catch(() => false);
-      if (!pickerData) await Promise.race([pickerReady, new Promise(resolve => setTimeout(resolve, isModern ? 6000 : 300))]);
+      const pickerWaitMs = isModern ? (prefetched.size ? 500 : 6000) : 300;
+      if (!pickerData) await Promise.race([pickerReady, new Promise(resolve => setTimeout(resolve, pickerWaitMs))]);
       if (pickerData) {
         data = pickerData;
         collect(data.item_info_list, true);
