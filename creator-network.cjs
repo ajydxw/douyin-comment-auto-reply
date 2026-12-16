@@ -10,7 +10,7 @@ for (const [prefix, length] of [
 
 async function startCreatorNetwork(resolver, fallbackResolvers = []) {
   const resolvers = [resolver, ...(Array.isArray(fallbackResolvers) ? fallbackResolvers : [])].filter(Boolean);
-  const cache = new Map(), failedIps = new Map(), clients = new Set();
+  const cache = new Map(), failedIps = new Map(), rrCursor = new Map(), clients = new Set();
   async function queryResolver(endpoint, host) {
     const url = new URL(endpoint);
     url.search = new URLSearchParams({name: host, type: 'A'});
@@ -28,13 +28,17 @@ async function startCreatorNetwork(resolver, fallbackResolvers = []) {
     }
     return ips;
   }
+  const staticCdnHosts = /(?:^|\.)(?:douyinstatic\.com|douyinpic\.com|douyincdn\.com|bytegoofy\.com|byted-static\.com|bytetos\.com|ibytedapm\.com|byteimg\.com|bytescm\.com)$/u;
   function publicIPv4List(host) {
     const existing = cache.get(host);
     if (existing && existing.until > Date.now()) return existing.result;
+    const orderedResolvers = staticCdnHosts.test(host)
+      ? [...resolvers.filter(u => u.includes('223.5.5.5')), ...resolvers.filter(u => !u.includes('223.5.5.5'))]
+      : resolvers;
     const entry = {
       until: Date.now() + 300000,
       result: (async () => {
-        for (const endpoint of resolvers) {
+        for (const endpoint of orderedResolvers) {
           const ips = await queryResolver(endpoint, host).catch(() => []);
           if (ips.length) return ips;
         }
@@ -47,10 +51,14 @@ async function startCreatorNetwork(resolver, fallbackResolvers = []) {
     cache.set(host, entry);
     return entry.result;
   }
-  function connectCandidate(ips) {
+  function connectCandidate(host, ips) {
     const now = Date.now();
     const healthy = ips.filter(ip => (failedIps.get(ip) || 0) <= now);
-    const ordered = (healthy.length ? healthy : ips).slice(0, 3);
+    const pool = healthy.length ? healthy : ips;
+    const offset = (rrCursor.get(host) || 0) % pool.length;
+    rrCursor.set(host, offset + 1);
+    const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
+    const ordered = rotated.slice(0, Math.min(4, rotated.length));
     return new Promise((resolve, reject) => {
       let index = 0;
       const attempt = () => {
@@ -72,8 +80,7 @@ async function startCreatorNetwork(resolver, fallbackResolvers = []) {
           settled = true;
           upstream.setTimeout(0);
           upstream.removeListener('error', fail);
-          failedIps.delete(ip);
-          resolve(upstream);
+          resolve({upstream, ip});
         });
       };
       attempt();
@@ -97,16 +104,40 @@ async function startCreatorNetwork(resolver, fallbackResolvers = []) {
       client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
       return;
     }
-    let upstream;
-    try { upstream = await connectCandidate(ips); }
+    let upstream, selectedIp;
+    try { ({upstream, ip: selectedIp} = await connectCandidate(host, ips)); }
     catch {
       if (!client.destroyed) client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
       return;
     }
     if (client.destroyed) { upstream.destroy(); return; }
-    client.on('close', () => upstream.destroy());
-    upstream.on('error', () => client.destroy());
-    upstream.on('close', () => client.destroy());
+    // Under a local TUN proxy, TCP connect can succeed immediately while TLS stalls on a dead CDN IP.
+    // Cool down any IP that fails to send its first upstream byte (TLS ServerHello) within 6s.
+    let gotFirstByte = false;
+    const firstByteTimer = setTimeout(() => {
+      if (!gotFirstByte) {
+        failedIps.set(selectedIp, Date.now() + 120000);
+        upstream.destroy();
+        client.destroy();
+      }
+    }, 6000);
+    upstream.once('data', () => {
+      gotFirstByte = true;
+      clearTimeout(firstByteTimer);
+      failedIps.delete(selectedIp);
+    });
+    const cleanup = () => clearTimeout(firstByteTimer);
+    client.on('close', () => { cleanup(); upstream.destroy(); });
+    upstream.on('error', () => {
+      if (!gotFirstByte) failedIps.set(selectedIp, Date.now() + 120000);
+      cleanup();
+      client.destroy();
+    });
+    upstream.on('close', () => {
+      if (!gotFirstByte) failedIps.set(selectedIp, Date.now() + 60000);
+      cleanup();
+      client.destroy();
+    });
     // Only resolve the destination here. Chromium still performs the original TLS handshake.
     client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head.length) upstream.write(head);
