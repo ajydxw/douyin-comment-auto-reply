@@ -286,18 +286,21 @@ async function sendPublicReply(session, item, captureJson, beforeSubmit = async 
     if (ok) matchedRequest = true;
     return ok;
   }, () => editor.press('Enter'), 20000);
-  const published = result?.comment;
-  if (!matchedRequest || Number(result?.status_code) !== 0 || !published
-    || !/^\d+$/u.test(String(published.cid))
-    || String(published.aweme_id) !== item.video_id
-    || String(published.reply_id) !== item.comment_id
-    || String(published.user?.uid) !== String(session.config.owner.uid)
-    || published.text !== item.text) {
-    throw new Error('主站原始发送返回未通过确认，不自动重发。');
+  const published = result?.comment || result?.data?.comment;
+  const mismatch = [];
+  if (!matchedRequest) mismatch.push('request');
+  if (Number(result?.status_code) !== 0) mismatch.push(`status=${result?.status_code}`);
+  if (!published || !/^\d+$/u.test(String(published.cid || ''))) mismatch.push('cid');
+  if (published?.aweme_id !== undefined && String(published.aweme_id) !== item.video_id) mismatch.push('aweme_id');
+  if (published?.reply_id !== undefined && String(published.reply_id) !== item.comment_id) mismatch.push('reply_id');
+  if (published?.user?.uid !== undefined && String(published.user.uid) !== String(session.config.owner.uid)) mismatch.push('uid');
+  if (published?.text !== undefined && published.text !== item.text) mismatch.push('text');
+  if (mismatch.length) {
+    throw new Error(`主站原始发送返回未通过确认（${mismatch.join(',')}），不自动重发。`);
   }
   return {
     status: 'submitted', reply_id: String(published.cid), parent_comment_id: item.comment_id,
-    video_id: item.video_id, text: published.text, acknowledged: true, verified: false,
+    video_id: item.video_id, text: published.text || item.text, acknowledged: true, verified: false,
     route: 'douyin_public_fallback_ui', submitted_at: new Date().toISOString(),
   };
 }
