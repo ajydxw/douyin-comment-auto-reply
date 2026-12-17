@@ -57,6 +57,9 @@ async function nativeCommentsOnce(session,video,limit,required,stopWhen){
  // Legacy Creator IDs are opaque: obtain real numeric IDs from the matching native public page.
  if(legacy)return publicComments.call(session,video,required,{limit,stopWhen});
  if(nullPage&&found.size===0){
+  if(typeof session.readPageJson==='function'){
+   return publicComments.call(session,video,required,{limit,stopWhen});
+  }
   const err=new Error('抖音评论接口偶发返回空页，等待复检。');
   err.nullPageEmpty=true;
   throw err;

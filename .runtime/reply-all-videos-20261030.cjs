@@ -13,14 +13,21 @@ function eligible(comment,state,owner,blocked){
 function mergeDiscovery(progress,videos,config,now=Date.now()){
  const recurring=config.video_scope==='all',interval=Number(config.interval_minutes)*60000;
  if(recurring)assert.ok(Number.isFinite(interval)&&interval>0,'Invalid recurring interval');
+ const priorityCount=Number(config.priority_video_count)>0?Number(config.priority_video_count):0;
+ const oldInterval=Number(config.old_video_interval_minutes)>0?Number(config.old_video_interval_minutes)*60000:interval;
  const seen=new Set([...(progress.pending||[]),...(recurring?[]:progress.completed||[]),...(recurring?[]:Object.keys(progress.deferred||{}))]);
- const queued=new Set();progress.pending||=[];
- for(const video of videos){
+ const queued=new Set(),freshPriority=[];progress.pending||=[];
+ for(let i=0;i<videos.length;i++){
+  const video=videos[i];
   const checked=Date.parse(progress.last_checked?.[video.id]);
-  if(!seen.has(video.id)&&(!recurring||!Number.isFinite(checked)||now-checked>=interval)){
-   progress.pending.push(video.id);seen.add(video.id);queued.add(video.id);
+  const dueInterval=priorityCount>0&&i>=priorityCount?oldInterval:interval;
+  if(!seen.has(video.id)&&(!recurring||!Number.isFinite(checked)||now-checked>=dueInterval)){
+   if(priorityCount>0&&i<priorityCount)freshPriority.push(video.id);
+   else progress.pending.push(video.id);
+   seen.add(video.id);queued.add(video.id);
   }
  }
+ if(freshPriority.length)progress.pending.unshift(...freshPriority);
  if(recurring){
   progress.completed=progress.completed.filter(id=>!queued.has(id));
   for(const id of queued)delete progress.deferred[id];

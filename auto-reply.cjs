@@ -351,7 +351,14 @@ async function generateRoutedPlan(config, candidates, runDirectory, generator = 
       if (!reason && imageReplies.matches(thumbnail,item)) { eligible.push(item); attachment = thumbnail; }
       else replies.push(cautiousReply(item, reason || 'image_unavailable'));
     }
-    const generated = await generateBatch(config.model, eligible, config.reasoning_effort || 'medium', attachment);
+    const needsDeepReasoning = eligible.some(item => {
+      const content = String(item.content || '').trim();
+      return selectReplyModel(item) === COMPLEX_MODEL || [...content].length >= 28 || /[?？]|为什么|怎么|如何|请教|求解释|求问/u.test(content);
+    });
+    const effort = config.simple_reasoning_effort && !needsDeepReasoning
+      ? config.simple_reasoning_effort
+      : (config.reasoning_effort || 'medium');
+    const generated = await generateBatch(config.model, eligible, effort, attachment);
     replies.push(...generated);
     if (attachment && !generated.some(item => imageReplies.matches(attachment,item))) {
       replies.push({...cautiousReply(pictures[0],'image_unavailable'),image_used:true});
