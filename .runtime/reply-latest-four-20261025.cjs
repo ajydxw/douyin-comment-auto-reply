@@ -56,7 +56,11 @@ async function nativeCommentsOnce(session,video,limit,required,stopWhen){
  assert.ok(observed,'必须观察到所选作品的原生读取返回');
  // Legacy Creator IDs are opaque: obtain real numeric IDs from the matching native public page.
  if(legacy)return publicComments.call(session,video,required,{limit,stopWhen});
- if(nullPage&&found.size===0&&required.length>0)throw new Error('抖音评论接口偶发返回空页，保留草稿等待重试。');
+ if(nullPage&&found.size===0){
+  const err=new Error('抖音评论接口偶发返回空页，等待复检。');
+  err.nullPageEmpty=true;
+  throw err;
+ }
  return [...found.values()].slice(0,limit);
 }
 
@@ -64,8 +68,10 @@ async function nativeComments(session,video,limit=Infinity,required=[],stopWhen)
  for(let attempt=0;;attempt++){
   try{return await nativeCommentsOnce(session,video,limit,required,stopWhen);}
   catch(error){
+   if(error.nullPageEmpty&&attempt>=1&&required.length===0)return [];
    if(attempt||!/必须观察到所选作品的原生读取返回|抖音评论接口偶发返回空页|No resource with given identifier|Response body is not available/u.test(error.message))throw error;
    if(await session.verificationVisible())throw new Error('页面要求人工验证，已停止读取。');
+   if(error.nullPageEmpty)await new Promise(r=>setTimeout(r,1500));
   }
  }
 }
