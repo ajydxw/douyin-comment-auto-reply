@@ -222,6 +222,86 @@ async function readCreatorWorks(session, captureJson) {
   return paginateCreatorWorks(session, captureJson, data);
 }
 
+async function sendPublicReply(session, item, captureJson, beforeSubmit = async () => {}) {
+  const {page, context} = session;
+  const worker = require('./auto-reply.cjs');
+  const video = {id: item.video_id, title: item.video_title, url: `https://www.douyin.com/video/${item.video_id}`};
+  const alreadyOnVideo = page.url().includes(`/video/${item.video_id}`)
+    && await session.row(item.comment_id).count().catch(() => 0) === 1;
+  let comments;
+  if (alreadyOnVideo && Array.isArray(session._publicFallbackComments) && session._publicFallbackVideo === item.video_id) {
+    comments = session._publicFallbackComments;
+  } else {
+    comments = await worker.BrowserSession.prototype.comments.call(session, video, [item.comment_id], {limit: Infinity});
+    session._publicFallbackVideo = item.video_id;
+    session._publicFallbackComments = comments;
+    session._publicFallbackAt = Date.now();
+  }
+  const comment = comments.find(c => String(c.cid) === item.comment_id
+    && String(c.aweme_id) === item.video_id
+    && String(c.user?.uid) === item.comment_user_id);
+  if (!comment) throw new Error('主站视频页未找到匹配的评论，未发送。');
+  if (worker.authorReplied(comment, session.config.owner.uid)) throw new Error('该评论已有作者回复，未发送。');
+  if (Number(comment.reply_comment_total || 0) > 0) {
+    const existing = await worker.BrowserSession.prototype.replies.call(session, comment);
+    if (existing.some(r => String(r.user?.uid) === String(session.config.owner.uid))) {
+      throw new Error('该评论已有作者回复，未发送。');
+    }
+  }
+  const row = session.row(item.comment_id);
+  await row.waitFor({state: 'visible', timeout: 15000});
+  await row.scrollIntoViewIfNeeded();
+  const replyBtn = row.locator('.comment-item-stats-container').first().getByText('回复', {exact: true});
+  if (await replyBtn.count()) await replyBtn.first().click();
+  else await row.getByText('回复', {exact: true}).first().click();
+  const editor = row.locator('.public-DraftEditor-content[contenteditable="true"]').first();
+  await editor.waitFor({state: 'visible', timeout: 10000});
+  await editor.click();
+  await editor.press('ControlOrMeta+A');
+  await editor.press('Backspace');
+  await page.keyboard.insertText(item.text);
+  const actual = await editor.evaluate(el => {
+    const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+    let fiber = key && el[key];
+    for (let i = 0; fiber && i < 30; i++, fiber = fiber.return) {
+      const st = fiber.memoizedProps?.editorState;
+      if (st?.getCurrentContent) return st.getCurrentContent().getPlainText();
+    }
+    return el.innerText || '';
+  });
+  if (actual.replace(/\r\n/gu, '\n').trim() !== item.text.replace(/\r\n/gu, '\n').trim()) {
+    throw new Error('主站评论输入框内容核对不一致，未发送。');
+  }
+  let matchedRequest = false;
+  await beforeSubmit();
+  const result = await captureJson(context, response => {
+    if (response.request().method() !== 'POST') return false;
+    const url = new URL(response.url());
+    if (url.pathname.replace(/\/$/u, '') !== '/aweme/v1/web/comment/publish') return false;
+    const post = response.request().postData() || '';
+    const params = new URLSearchParams(post);
+    const ok = params.get('aweme_id') === item.video_id
+      && params.get('reply_id') === item.comment_id
+      && params.get('text') === item.text;
+    if (ok) matchedRequest = true;
+    return ok;
+  }, () => editor.press('Enter'), 20000);
+  const published = result?.comment;
+  if (!matchedRequest || Number(result?.status_code) !== 0 || !published
+    || !/^\d+$/u.test(String(published.cid))
+    || String(published.aweme_id) !== item.video_id
+    || String(published.reply_id) !== item.comment_id
+    || String(published.user?.uid) !== String(session.config.owner.uid)
+    || published.text !== item.text) {
+    throw new Error('主站原始发送返回未通过确认，不自动重发。');
+  }
+  return {
+    status: 'submitted', reply_id: String(published.cid), parent_comment_id: item.comment_id,
+    video_id: item.video_id, text: published.text, acknowledged: true, verified: false,
+    route: 'douyin_public_fallback_ui', submitted_at: new Date().toISOString(),
+  };
+}
+
 async function sendCreatorReply(session, item, captureJson, beforeSubmit = async () => {}, reanswerOf = null) {
   const {page, context} = session;
   if (isStockNonAnswer(item.text)) throw new Error('空泛保留回复不得发布。');
@@ -238,6 +318,12 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     || String(item.comment_user_id) === String(session.config.owner.uid)
     || !(Number(item.comment_created_at) > 0) || !(Number(item.video_created_at) > 0) || !normalize(item.video_title)) {
     throw new Error('创作者回复缺少准确的作品或评论归属数据。');
+  }
+  if (reanswerOf === null && item.comment_id !== '0'
+    && session._publicFallbackVideo === item.video_id
+    && Date.now() - (session._publicFallbackAt || 0) < 180000
+    && typeof session.readPageJson === 'function') {
+    return sendPublicReply(session, item, captureJson, beforeSubmit);
   }
   let data = await readCreatorPage(session, captureJson, COMMENT_LIST);
   const first = data.comment_info_list?.[0] || data.comments?.[0];
@@ -272,6 +358,11 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     if (await markWork(true) !== 1) throw new Error('无法按完整标题和发布时间唯一确认创作者作品。');
     data = await captureJson(context, matchesComments,
       () => page.locator('[data-auto-reply-work="target"]').click());
+  }
+  if (data.comments === null && Number(data.has_more) === 0
+    && reanswerOf === null && item.comment_id !== '0'
+    && typeof session.readPageJson === 'function') {
+    return sendPublicReply(session, item, captureJson, beforeSubmit);
   }
   const modern = Array.isArray(data.comments);
   const matchesSource = comment => {
