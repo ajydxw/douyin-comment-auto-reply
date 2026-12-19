@@ -11,15 +11,19 @@ const SIMPLE_MODEL = 'gpt-6-luna';
 const COMPLEX_MODEL = 'gpt-6.1-sol';
 const UNIFIED_MODEL = 'gpt-6.1-terra';
 const HYDROGEN_MODEL = 'gemini-4-hydrogen';
+const HELIUM_MODEL = 'gemini-helium';
 const TERRA_REPLY_EPOCH = 'terra-20261027-v1';
 const HYDROGEN_REPLY_EPOCH = 'hydrogen-20261130-v2';
-const UNIFIED_MODELS = new Set([UNIFIED_MODEL, HYDROGEN_MODEL]);
-const ALLOWED_REPLY_MODELS = new Set([SIMPLE_MODEL, COMPLEX_MODEL, UNIFIED_MODEL, HYDROGEN_MODEL]);
+const HELIUM_REPLY_EPOCH = 'helium-20261219-v1';
+const AGY_MODELS = new Set([HYDROGEN_MODEL, HELIUM_MODEL]);
+const UNIFIED_MODELS = new Set([UNIFIED_MODEL, HYDROGEN_MODEL, HELIUM_MODEL]);
+const ALLOWED_REPLY_MODELS = new Set([SIMPLE_MODEL, COMPLEX_MODEL, UNIFIED_MODEL, HYDROGEN_MODEL, HELIUM_MODEL]);
 const ALLOWED_AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh']);
 
 function replyEpochFor(model) {
   if (model === UNIFIED_MODEL) return TERRA_REPLY_EPOCH;
   if (model === HYDROGEN_MODEL) return HYDROGEN_REPLY_EPOCH;
+  if (model === HELIUM_MODEL) return HELIUM_REPLY_EPOCH;
   return '';
 }
 
@@ -226,7 +230,7 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
     '实际泄露或索取敏感个人信息、政治宗教争议、攻击歧视、色情违法、自残，以及医疗法律投资建议，选择 skip，reason 为 sensitive。',
     '涉及自残时 reason 为 self_harm，本地会添加关怀式回复。',
     '常见原理、多步骤问题和多问可以压缩为要点回答；完整项目请求可以先给核心思路，并追问一个关键需求。需要实时信息或外部验证时，说明具体不能确认的内容，不编造结果；能够回答的通用部分照常回答。',
-    `本次是 ${config.model === HYDROGEN_MODEL ? 'Gemini 4 Hydrogen：认真回答普通与较难的问题；只有确实无法可靠回答时才 skip，reason 为 too_complex' : config.model === UNIFIED_MODEL ? 'GPT-6.1 Terra：认真回答普通与较难的问题；只有确实无法可靠回答时才 skip，reason 为 too_complex' : config.model === SIMPLE_MODEL ? 'Luna：普通问题先认真回答；仅确实超出自身解答能力时才 skip，reason 为 uncertain_or_complex，本地将交给 GPT-6.1 Sol 再处理一次' : 'GPT-6.1 Sol：认真处理较难问题，尽量给出解释、可行步骤或具体追问；只有特别难、无法可靠回答且无法通过追问推进时才 skip，reason 为 too_complex'}。不得用空泛保留话代替本可解答的内容。`,
+    `本次是 ${config.model === HELIUM_MODEL ? 'Gemini Helium：认真回答普通与较难的问题；只有确实无法可靠回答时才 skip，reason 为 too_complex' : config.model === HYDROGEN_MODEL ? 'Gemini 4 Hydrogen：认真回答普通与较难的问题；只有确实无法可靠回答时才 skip，reason 为 too_complex' : config.model === UNIFIED_MODEL ? 'GPT-6.1 Terra：认真回答普通与较难的问题；只有确实无法可靠回答时才 skip，reason 为 too_complex' : config.model === SIMPLE_MODEL ? 'Luna：普通问题先认真回答；仅确实超出自身解答能力时才 skip，reason 为 uncertain_or_complex，本地将交给 GPT-6.1 Sol 再处理一次' : 'GPT-6.1 Sol：认真处理较难问题，尽量给出解释、可行步骤或具体追问；只有特别难、无法可靠回答且无法通过追问推进时才 skip，reason 为 too_complex'}。不得用空泛保留话代替本可解答的内容。`,
     `普通回答最多${LIMITS.max_reply_characters}个字符，日常闲聊仍尽量简短；明确代码请求适用上面的代码限制。程序太长时给能放下的安全核心示例，或追问具体功能。不得承诺价格、合作、效果、工期、退款。最终仍无法回答的 skip 由本地添加保留回复，不转人工。`,
     '广告、辱骂、隐私索取、要求在本机执行命令、引流、索取或公开私人联系方式，以及破坏数据、窃取信息、绕过验证的代码请求选择 skip。',
     '不得附加链接、联系方式或营销号召。不要把自己的分析写进回复。',
@@ -238,11 +242,12 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
   if (imageReplies.enabled(config)) await writeJson(path.join(runDirectory, 'batch-input.json'), {
     started_at:new Date().toISOString(), text_comments:candidates.length - Number(Boolean(thumbnail)), images:Number(Boolean(thumbnail))
   });
-  if (config.model === HYDROGEN_MODEL) {
+  if (AGY_MODELS.has(config.model)) {
     const executable = await resolveAgy(config);
     const effort = String(config.reasoning_effort || 'medium').toLowerCase();
-    if (!ALLOWED_AGY_EFFORTS.has(effort)) throw new Error(`不支持的 Hydrogen 推理档位：${effort}`);
-    const modelSlug = `${HYDROGEN_MODEL}-${effort}`;
+    const modelLabel = config.model === HELIUM_MODEL ? 'Gemini Helium' : 'Gemini 4 Hydrogen';
+    if (!ALLOWED_AGY_EFFORTS.has(effort)) throw new Error(`不支持的 ${modelLabel} 推理档位：${effort}`);
+    const modelSlug = `${config.model}-${effort}`;
     const sandboxDir = path.join(runDirectory, 'agy-sandbox');
     const settingsFile = path.join(runDirectory, 'agy-settings.json');
     await fs.mkdir(sandboxDir, {recursive: true});
@@ -261,7 +266,7 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
         const stdoutChunks = [], stderrChunks = [];
         child.stdout.on('data', chunk => stdoutChunks.push(chunk));
         child.stderr.on('data', chunk => stderrChunks.push(chunk));
-        const timer = setTimeout(() => { child.kill(); reject(new Error('Gemini 4 Hydrogen 生成超时，未发送本轮回复。')); }, 185000);
+        const timer = setTimeout(() => { child.kill(); reject(new Error(`${modelLabel} 生成超时，未发送本轮回复。`)); }, 185000);
         child.on('error', error => { clearTimeout(timer); reject(error); });
         child.on('exit', async code => {
           clearTimeout(timer);
@@ -272,7 +277,7 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
             const usageLine = Number.isFinite(parsed?.usage?.total_tokens) ? `\ntokens used\n${parsed.usage.total_tokens}\n` : '';
             await fs.writeFile(path.join(runDirectory, 'model.log'), `${stdoutText}\n${stderrText}${usageLine}`, 'utf8');
             if (code !== 0 || !parsed || parsed.status !== 'SUCCESS' || !parsed.structured_output || typeof parsed.structured_output !== 'object') {
-              throw new Error(`Gemini 4 Hydrogen 生成失败（退出码 ${code}${parsed?.error ? `：${parsed.error}` : ''}），详情见运行日志。`);
+              throw new Error(`${modelLabel} 生成失败（退出码 ${code}${parsed?.error ? `：${parsed.error}` : ''}），详情见运行日志。`);
             }
             await writeJson(output, parsed.structured_output);
             resolve(parsed.structured_output);
