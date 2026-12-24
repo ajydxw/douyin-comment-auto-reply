@@ -86,3 +86,34 @@ test('the browser connection fails over across candidate IPs and fallback DoH re
   assert.deepEqual(triedUrls, ['https://primary.invalid', 'https://backup.invalid']);
   assert.deepEqual(triedIps, ['43.109.134.23', '43.109.134.16']);
 });
+
+test('the browser connection prefers domestic 223.5.5.5 DoH for all Douyin hosts', async t => {
+  const connect = net.connect;
+  const peer = net.createServer(socket => socket.on('data', bytes => socket.write(bytes)));
+  await new Promise(resolve => peer.listen(0, '127.0.0.1', resolve));
+  t.after(() => peer.close());
+  const triedUrls = [], triedIps = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    triedUrls.push(url.origin);
+    return {ok: true, json: async () => ({Answer: [{type: 1, data: '221.231.92.86'}]})};
+  });
+  t.mock.method(net, 'connect', (port, address) => {
+    assert.equal(port, 443);
+    triedIps.push(address);
+    return connect(peer.address().port, '127.0.0.1');
+  });
+  const connection = await startCreatorNetwork('https://1.1.1.1/dns-query', ['https://dns.google/resolve', 'https://223.5.5.5/resolve']);
+  t.after(() => connection.close());
+  const reply = await new Promise((resolve, reject) => {
+    const client = connect(Number(new URL(connection.proxy.server).port), '127.0.0.1');
+    let data = '';
+    client.setTimeout(2500, () => client.destroy(new Error('timeout')));
+    client.on('error', reject);
+    client.on('close', () => resolve(data));
+    client.on('data', chunk => { data += chunk; if (data.endsWith('ok')) client.destroy(); });
+    client.on('connect', () => client.write('CONNECT creator.douyin.com:443 HTTP/1.1\r\nHost: creator.douyin.com:443\r\n\r\nok'));
+  });
+  assert.match(reply, /^HTTP\/1\.1 200 Connection Established\r\n\r\nok$/u);
+  assert.deepEqual(triedUrls, ['https://223.5.5.5']);
+  assert.deepEqual(triedIps, ['221.231.92.86']);
+});

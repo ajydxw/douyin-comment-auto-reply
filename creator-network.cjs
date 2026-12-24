@@ -28,13 +28,13 @@ async function startCreatorNetwork(resolver, fallbackResolvers = []) {
     }
     return ips;
   }
-  const staticCdnHosts = /(?:^|\.)(?:douyinstatic\.com|douyinpic\.com|douyincdn\.com|bytegoofy\.com|byted-static\.com|bytetos\.com|ibytedapm\.com|byteimg\.com|bytescm\.com)$/u;
+  const orderedResolvers = [
+    ...resolvers.filter(u => u.includes('223.5.5.5')),
+    ...resolvers.filter(u => !u.includes('223.5.5.5')),
+  ];
   function publicIPv4List(host) {
     const existing = cache.get(host);
     if (existing && existing.until > Date.now()) return existing.result;
-    const orderedResolvers = staticCdnHosts.test(host)
-      ? [...resolvers.filter(u => u.includes('223.5.5.5')), ...resolvers.filter(u => !u.includes('223.5.5.5'))]
-      : resolvers;
     const entry = {
       until: Date.now() + 300000,
       result: (async () => {
