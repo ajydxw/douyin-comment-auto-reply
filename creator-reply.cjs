@@ -17,6 +17,8 @@ const matchesPath = pathname => response => {
 const COMMENT_LIST = '/aweme/v1/creator/comment/list/';
 const NEW_COMMENT_LIST = '/web/api/third_party/aweme/api/comment/read/aweme/v1/web/comment/list/select/';
 const SIDESHEET_BODY = '.douyin-creator-interactive-sidesheet-body, .semi-sidesheet-body';
+const MODERN_COMMENT_ROW = 'div[data-comment-id], div.container-sXKyMs';
+const ANY_COMMENT_ROW = 'div[data-comment-id], div.container-sXKyMs, li[class*="cmt-li-"]';
 const matchesComments = response => response.request().method() === 'GET'
   && (matchesPath(COMMENT_LIST)(response) || matchesPath(NEW_COMMENT_LIST)(response));
 
@@ -331,7 +333,7 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
   let data = await readCreatorPage(session, captureJson, COMMENT_LIST);
   const first = data.comment_info_list?.[0] || data.comments?.[0];
   // Author badges can join the nickname text inside one element.
-  if (first) await page.locator('div.container-sXKyMs, li[class*="cmt-li-"]').first().waitFor({state: 'visible', timeout: 30000});
+  if (first) await page.locator(ANY_COMMENT_ROW).first().waitFor({state: 'visible', timeout: 30000});
 
   const title = normalize(item.video_title), date = publishedAt(item.video_created_at);
   const markWork = async sidebar => page.getByText(title, {exact: true}).evaluateAll((elements, args) => {
@@ -386,7 +388,7 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     let commentScrollStopped = false;
     const nudgeComments = async () => {
       while (!commentScrollStopped) {
-        await page.locator('div.container-sXKyMs').last().scrollIntoViewIfNeeded().catch(() => {});
+        await page.locator(MODERN_COMMENT_ROW).last().scrollIntoViewIfNeeded().catch(() => {});
         await page.mouse.wheel(0, 1400).catch(() => {});
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
@@ -425,16 +427,18 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
   }
   const native = matches[0];
   // Legacy API responses can now be rendered by the modern comment component.
-  const modernLayout = modern || await page.locator('div.container-sXKyMs').first().isVisible();
+  const modernLayout = modern || await page.locator(MODERN_COMMENT_ROW).first().isVisible();
   const nativeUid = modern ? item.comment_user_id : native.user_info?.user_id;
   if (modernLayout && (typeof nativeUid !== 'string' || !nativeUid)) throw new Error('评论组件缺少原生用户归属，未发送。');
   const bindRow = async () => {
-    const rows = page.locator(modernLayout ? 'div.container-sXKyMs' : 'li[class*="cmt-li-"]')
+    const rows = page.locator(modernLayout ? MODERN_COMMENT_ROW : 'li[class*="cmt-li-"]')
       .filter({has: page.getByText(item.user_name, {exact: true})});
     await rows.first().waitFor({state: 'visible', timeout: 15000});
     const mapped = await rows.evaluateAll((elements, target) => {
       document.querySelectorAll('[data-auto-reply-comment]').forEach(el => el.removeAttribute('data-auto-reply-comment'));
       const matches = elements.filter(el => {
+        const attrId = el.getAttribute('data-comment-id');
+        if (attrId && attrId !== target.id) return false;
         const key = Object.keys(el).find(name => name.startsWith('__reactFiber$'));
         let fiber = key && el[key];
         for (let i = 0; fiber && i < 12; i++, fiber = fiber.return) {
@@ -445,7 +449,18 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
             for (const value of values) {
               if (!value || typeof value !== 'object' || seen.has(value)) continue;
               seen.add(value);
-              if (value.comment_id) ids.add(value.comment_id);
+              if (value.comment_id) {
+                ids.add(String(value.comment_id));
+                if (target.modern && value.user_info?.user_id !== undefined) {
+                  records.push({
+                    id: String(value.comment_id),
+                    uid: String(value.user_info.user_id),
+                    levelOneCid: String(value.comment_id),
+                    username: value.user_info.screen_name,
+                    content: value.text,
+                  });
+                }
+              }
               if (target.modern && value.id && value.uid && value.levelOneCid) {
                 ids.add(String(value.id)); records.push(value);
               }
@@ -467,7 +482,9 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
     return page.locator('[data-auto-reply-comment="target"]');
   };
   let row = await bindRow();
-  await row.getByText('回复', {exact: true}).click();
+  const replyTrigger = row.locator('button').filter({hasText: /^回复$/u});
+  if (await replyTrigger.count() === 1) await replyTrigger.click();
+  else await row.getByText('回复', {exact: true}).click();
   let editor = row.locator('[contenteditable="true"]');
   if (await editor.count() !== 1) throw new Error('创作者回复输入框不唯一。');
   await editor.waitFor({state: 'visible', timeout: 10000});
@@ -482,16 +499,24 @@ async function sendCreatorReply(session, item, captureJson, beforeSubmit = async
   const matchesText = text => typeof text === 'string' && (text === item.text || asciiBrackets(text) === serializedText);
   if (await editor.count() !== 1 || !matchesText(await editor.innerText())) throw new Error('创作者回复输入内容不符。');
   if (modernLayout) {
-    const controlled = await editor.evaluate(element => {
+    const controlled = await editor.evaluate((element, targetId) => {
       const key = Object.keys(element).find(name => name.startsWith('__reactFiber$'));
       let fiber = key && element[key];
+      const inComposer = Boolean(element.closest('[data-comment-reply-editor="true"]'));
+      let hasOnInput = false, hasOnSubmit = false, activeMatches = false;
       for (let depth = 0; fiber && depth < 12; depth++, fiber = fiber.return) {
         const props = fiber.memoizedProps;
-        if (props && Object.prototype.hasOwnProperty.call(props, 'html')) return typeof props.html === 'string'
+        if (!props) continue;
+        if (Object.prototype.hasOwnProperty.call(props, 'html')) return typeof props.html === 'string'
           && props.html.length > 0 && props.html === element.innerHTML && typeof props.onChange === 'function';
+        if (inComposer) {
+          if (typeof props.onInput === 'function') hasOnInput = true;
+          if (typeof props.onSubmit === 'function') hasOnSubmit = true;
+          if (props.activeReplyCommentId !== undefined && String(props.activeReplyCommentId) === targetId) activeMatches = true;
+        }
       }
-      return false;
-    });
+      return inComposer && hasOnInput && hasOnSubmit && activeMatches && element.innerText.trim().length > 0;
+    }, native.comment_id);
     if (!controlled) throw new Error('新版创作者回复受控HTML为空或与输入内容不符。');
   } else {
     const textarea = row.locator('textarea');

@@ -198,6 +198,10 @@ async function generatePlan(config, candidates, runDirectory, thumbnail) {
   const environment = {...process.env};
   delete environment.OPENAI_API_KEY;
   delete environment.CODEX_API_KEY;
+  if (config.model_proxy && !environment.HTTPS_PROXY && !environment.https_proxy) {
+    environment.HTTPS_PROXY = config.model_proxy;
+    environment.HTTP_PROXY = config.model_proxy;
+  }
   const videos = [...Map.groupBy(candidates, item => item.video_id)].map(([video_id, comments]) => ({
     video_id, title: comments[0].video_title,
     comments: comments.map(c => ({comment_id:c.comment_id, content:c.content, ...(c.thread_context ? {thread_context:c.thread_context} : {}),

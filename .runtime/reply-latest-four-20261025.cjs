@@ -84,16 +84,19 @@ async function nativeReplies(session,comment){
  const count=Number(comment.reply_comment_total||0),known=comment.reply_comment||[];
  if(!count)return [];
  if(known.some(r=>String(r.user?.uid)===session.config.owner.uid)||known.length>=count)return known;
- const rows=session.page.locator('div.container-sXKyMs').filter({has:session.page.getByText(comment.user.nickname,{exact:true})});
+ const rows=session.page.locator('div[data-comment-id], div.container-sXKyMs').filter({has:session.page.getByText(comment.user.nickname,{exact:true})});
  const matched=await rows.evaluateAll((els,target)=>{
   document.querySelectorAll('[data-bulk-reply-parent]').forEach(e=>e.removeAttribute('data-bulk-reply-parent'));
   const matches=els.filter(el=>{
+   const attrId=el.getAttribute('data-comment-id');
+   if(attrId&&attrId!==target.cid)return false;
    const k=Object.keys(el).find(k=>k.startsWith('__reactFiber$'));let fiber=k&&el[k];
    for(let i=0;fiber&&i<12;i++,fiber=fiber.return){
     let values=[fiber.memoizedProps];const seen=new Set();
     for(let depth=0;depth<5;depth++){
      const next=[];for(const v of values){if(!v||typeof v!=='object'||seen.has(v))continue;seen.add(v);
       if(String(v.id)===target.cid&&String(v.uid)===target.uid&&String(v.levelOneCid)===target.cid)return true;
+      if(String(v.comment_id)===target.cid&&String(v.user_info?.user_id)===target.uid)return true;
       for(const [name,value] of Object.entries(v))if(name!=='_owner'&&value&&typeof value==='object')next.push(value);
      }values=next;
     }
@@ -102,7 +105,7 @@ async function nativeReplies(session,comment){
   if(matches.length===1)matches[0].setAttribute('data-bulk-reply-parent',target.cid);return matches.length;
  },{cid:String(comment.cid),uid:String(comment.user.uid)});
  assert.equal(matched,1,'回复父评论必须唯一映射');
- const expand=session.page.locator(`[data-bulk-reply-parent="${comment.cid}"]`).getByText(/^查看\d+条回复$/u);
+ const expand=session.page.locator(`[data-bulk-reply-parent="${comment.cid}"]`).getByText(/^(?:查看|展开)\d+条回复$/u);
  assert.equal(await expand.count(),1,'完整原生回复入口缺失');
  const data=await worker.captureJson(session.context,response=>{
   const url=new URL(response.url());return url.hostname==='creator.douyin.com'&&url.pathname.endsWith('/web/comment/list/reply/')&&url.searchParams.get('comment_id')===String(comment.cid)&&url.searchParams.get('item_id')===String(comment.aweme_id);
